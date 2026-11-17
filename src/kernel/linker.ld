@@ -29,7 +29,7 @@ SECTIONS
 
     __kernel_end = .;
     __kernel_start = 0x00010000;
-    ASSERT(__kernel_end < 0x00090000, "Kernel overlaps the boot stack")
+    ASSERT(__kernel_end < 0x00030000, "Kernel overlaps the reserved driver memory")
 
     /DISCARD/ :
     {

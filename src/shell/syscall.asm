@@ -21,6 +21,8 @@ global vsdos_clear
 global vsdos_ticks
 global vsdos_kernel_memory_size
 global vsdos_kernel_stack_top
+global vsdos_alloc
+global vsdos_free
 global vsdos_exit
 extern main
 
@@ -165,6 +167,22 @@ vsdos_kernel_memory_size:
 vsdos_kernel_stack_top:
     mov eax, 18
     int 0x80
+    ret
+
+vsdos_alloc:
+    push ebx
+    mov eax, 21
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_free:
+    push ebx
+    mov eax, 22
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
     ret
 
 vsdos_exit:

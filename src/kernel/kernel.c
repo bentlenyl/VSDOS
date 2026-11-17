@@ -1,5 +1,6 @@
 #include "interrupts.h"
 #include "filesystem.h"
+#include "memory.h"
 #include "../drivers/disk.h"
 
 #define VGA_WIDTH 80
@@ -31,6 +32,8 @@
 #define SYS_KERNEL_STACK_TOP 18
 #define SYS_GET_APP_ARGUMENTS 19
 #define SYS_EXIT_CODE 20
+#define SYS_MEMORY_ALLOCATE 21
+#define SYS_MEMORY_FREE 22
 
 static u8 terminal_row;
 static u8 terminal_column;
@@ -43,6 +46,7 @@ static u32 syscall_file_length;
 static u32 app_exit_code;
 static char app_arguments[512];
 static u32 app_arguments_length;
+static u16 current_memory_owner;
 static int run_app(const char *path, const char *arguments, u32 load_address);
 
 static void terminal_write_bytes(const char *text, u32 length);
@@ -218,6 +222,13 @@ void syscall_dispatch(interrupt_frame *frame)
     case SYS_EXIT_CODE:
         frame->eax = app_exit_code;
         break;
+    case SYS_MEMORY_ALLOCATE:
+        frame->eax = (u32)memory_allocate(frame->ebx, current_memory_owner);
+        break;
+    case SYS_MEMORY_FREE:
+        frame->eax = memory_free((void *)frame->ebx, current_memory_owner)
+            ? 0 : 0xFFFFFFFF;
+        break;
     default:
         frame->eax = 0xFFFFFFFF;
         break;
@@ -245,6 +256,8 @@ static int run_app(const char *path, const char *arguments, u32 load_address)
 {
     fs_entry entry;
     void (*entry_point)(void);
+    u16 previous_memory_owner;
+    u16 app_memory_owner;
     u32 path_length = 0;
     u32 arguments_length = 0;
 
@@ -277,7 +290,15 @@ static int run_app(const char *path, const char *arguments, u32 load_address)
         return 0;
     }
     entry_point = (void (*)(void))load_address;
+    app_memory_owner = memory_create_owner();
+    if (app_memory_owner == 0) {
+        return 0;
+    }
+    previous_memory_owner = current_memory_owner;
+    current_memory_owner = app_memory_owner;
     entry_point();
+    memory_release_owner(app_memory_owner);
+    current_memory_owner = previous_memory_owner;
     return 1;
 }
 
@@ -501,6 +522,7 @@ void kernel_main(u32 boot_information)
         initial_row = 0;
     }
     terminal_row = (u8)initial_row;
+    memory_initialize();
     serial_initialize();
     terminal_write("[ OK ] 32-BIT PROTECTED MODE KERNEL STARTED\n");
     terminal_write("[ OK ] VGA TEXT CONSOLE READY\n");

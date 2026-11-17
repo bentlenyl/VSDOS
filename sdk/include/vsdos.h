@@ -34,6 +34,8 @@ vsdos_u32 vsdos_kernel_memory_size(void);
 vsdos_u32 vsdos_kernel_stack_top(void);
 vsdos_u32 vsdos_get_app_arguments(char *buffer, vsdos_u32 capacity);
 vsdos_u32 vsdos_exit_code(void);
+void *vsdos_alloc(vsdos_u32 bytes);
+vsdos_u32 vsdos_free(void *block);
 void vsdos_exit(vsdos_u32 status);
 
 vsdos_u32 vsdos_strlen(const char *text);

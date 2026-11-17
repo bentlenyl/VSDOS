@@ -24,6 +24,8 @@ global vsdos_kernel_memory_size
 global vsdos_kernel_stack_top
 global vsdos_get_app_arguments
 global vsdos_exit_code
+global vsdos_alloc
+global vsdos_free
 global vsdos_exit
 extern main
 
@@ -263,6 +265,22 @@ vsdos_get_app_arguments:
 vsdos_exit_code:
     mov eax, 20
     int 0x80
+    ret
+
+vsdos_alloc:
+    push ebx
+    mov eax, 21
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_free:
+    push ebx
+    mov eax, 22
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
     ret
 
 vsdos_exit:

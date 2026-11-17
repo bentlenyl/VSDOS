@@ -33,3 +33,5 @@ You need a VM with a floppy drive. Put the built .img file into the floppy slot,
 
 # APPLICATION API AND SDK
 The SDK and application API let you make apps for the OS. The API folder works standalone from the OS, so you don't need the OS source code to develop an app. Apps call int 0x80 API through the SDK runtime. MAIN.APP is only a standalone SDK example and is not included in normal OS builds. SDK applications support command-line arguments, normal integer exit codes, filesystem operations, keyboard input, line editing, timers, screen clearing, and application launching.
+
+Applications can allocate and free DOS-style paragraph memory blocks with `vsdos_alloc(bytes)` and `vsdos_free(block)`. The kernel currently reserves a 64 KiB heap, uses MCB-like headers, and automatically reclaims an application's blocks when it exits. Allocation returns `NULL` on failure. This follows DOS-style block allocation; it does not add virtual address spaces or page protection.

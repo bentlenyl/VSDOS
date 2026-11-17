@@ -155,10 +155,15 @@ nasm -f elf32 "src\shell\syscall.asm" -o "build\stage\shell_syscall.o"
 if errorlevel 1 exit /b 1
 ld.lld -m elf_i386 -T "sdk\linker.ld" --oformat=binary "build\stage\shell_syscall.o" "build\stage\shell.o" -o "build\stage\COMMAND.APP"
 if errorlevel 1 exit /b 1
-echo [3/11] Compiling the freestanding C kernel...
+echo [3/11] Compiling the kernel and DOS memory manager...
 clang --target=i386-unknown-none-elf -m32 -march=i386 -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables -c "src\kernel\kernel.c" -o "build\stage\kernel.o"
 if errorlevel 1 (
     echo ERROR: Kernel compilation failed.
+    exit /b 1
+)
+clang --target=i386-unknown-none-elf -m32 -march=i386 -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables -c "src\kernel\memory.c" -o "build\stage\memory.o"
+if errorlevel 1 (
+    echo ERROR: Memory manager compilation failed.
     exit /b 1
 )
 
@@ -231,7 +236,7 @@ for %%F in ("build\stage\stage2.bin") do if not "%%~zF"=="4096" (
 )
 
 echo [9/11] Linking the flat kernel image...
-ld.lld -m elf_i386 -T "src\kernel\linker.ld" --oformat=binary "build\stage\entry.o" "build\stage\interrupts.o" "build\stage\interrupts_c.o" "build\stage\disk.o" "build\stage\filesystem.o" "build\stage\kernel.o" -o "build\stage\kernel.bin"
+ld.lld -m elf_i386 -T "src\kernel\linker.ld" --oformat=binary "build\stage\entry.o" "build\stage\interrupts.o" "build\stage\interrupts_c.o" "build\stage\disk.o" "build\stage\filesystem.o" "build\stage\memory.o" "build\stage\kernel.o" -o "build\stage\kernel.bin"
 if errorlevel 1 (
     echo ERROR: Kernel linking failed.
     exit /b 1
