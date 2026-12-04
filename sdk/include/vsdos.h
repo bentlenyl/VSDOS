@@ -6,6 +6,12 @@ typedef unsigned int vsdos_u32;
 #define VSDOS_ERROR ((vsdos_u32)0xFFFFFFFF)
 #define VSDOS_ATTR_DIRECTORY 0x10
 
+#define VSDOS_VIDEO_WIDTH 320
+#define VSDOS_VIDEO_HEIGHT 200
+#define VSDOS_VIDEO_COLORS 256
+#define VSDOS_VIDEO_MODE_TEXT 0x03
+#define VSDOS_VIDEO_MODE_320X200_256 0x13
+
 typedef struct {
     char name[13];
     vsdos_u32 size;
@@ -30,6 +36,12 @@ vsdos_u32 vsdos_run_app_args(const char *path, const char *arguments);
 void vsdos_clear(void);
 vsdos_u32 vsdos_ticks(void);
 vsdos_u32 vsdos_sleep(vsdos_u32 ticks);
+vsdos_u32 vsdos_video_set_mode(vsdos_u32 mode);
+vsdos_u32 vsdos_video_clear(unsigned char color);
+volatile unsigned char *vsdos_video_framebuffer(void);
+vsdos_u32 vsdos_video_put_pixel(vsdos_u32 x, vsdos_u32 y,
+    unsigned char color);
+vsdos_u32 vsdos_video_get_pixel(vsdos_u32 x, vsdos_u32 y);
 vsdos_u32 vsdos_kernel_memory_size(void);
 vsdos_u32 vsdos_kernel_stack_top(void);
 vsdos_u32 vsdos_get_app_arguments(char *buffer, vsdos_u32 capacity);

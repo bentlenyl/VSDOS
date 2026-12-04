@@ -20,6 +20,8 @@ global vsdos_run_app_args
 global vsdos_clear
 global vsdos_ticks
 global vsdos_sleep
+global vsdos_video_set_mode
+global vsdos_video_clear
 global vsdos_kernel_memory_size
 global vsdos_kernel_stack_top
 global vsdos_get_app_arguments
@@ -240,6 +242,22 @@ vsdos_sleep:
     cmp eax, ebx
     jb .sleep_wait
     xor eax, eax
+    pop ebx
+    ret
+
+vsdos_video_set_mode:
+    push ebx
+    mov eax, 23
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_video_clear:
+    push ebx
+    mov eax, 24
+    mov ebx, [esp + 8]
+    int 0x80
     pop ebx
     ret
 

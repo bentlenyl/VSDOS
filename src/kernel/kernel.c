@@ -8,6 +8,9 @@
 #define VGA_MEMORY ((volatile u16 *)0x000B8000)
 #define VGA_CRTC_INDEX 0x3D4
 #define VGA_CRTC_DATA 0x3D5
+#define VGA_FRAMEBUFFER ((volatile u8 *)0x000A0000)
+#define VGA_FRAMEBUFFER_SIZE (320 * 200)
+#define VGA_FONT_SIZE 8192
 #define COM1 0x3F8
 #define SHELL_LOAD_ADDRESS 0x00200000
 #define APP_LOAD_ADDRESS 0x00220000
@@ -34,10 +37,14 @@
 #define SYS_EXIT_CODE 20
 #define SYS_MEMORY_ALLOCATE 21
 #define SYS_MEMORY_FREE 22
+#define SYS_VIDEO_SET_MODE 23
+#define SYS_VIDEO_CLEAR 24
 
 static u8 terminal_row;
 static u8 terminal_column;
 static u8 uart_ready;
+static u8 graphics_mode;
+static u8 vga_text_font[VGA_FONT_SIZE];
 static char terminal_last_output_character;
 static char current_drive_letter = 'A';
 static char *syscall_file_buffer;
@@ -53,6 +60,8 @@ static void terminal_write_bytes(const char *text, u32 length);
 static void terminal_write(const char *text);
 static void terminal_write_char(char character);
 static void terminal_clear(void);
+static int video_set_mode(u32 mode);
+static void video_clear(u8 color);
 
 static void terminal_write_unsigned(u32 value)
 {
@@ -229,6 +238,17 @@ void syscall_dispatch(interrupt_frame *frame)
         frame->eax = memory_free((void *)frame->ebx, current_memory_owner)
             ? 0 : 0xFFFFFFFF;
         break;
+    case SYS_VIDEO_SET_MODE:
+        frame->eax = video_set_mode(frame->ebx) ? 0 : 0xFFFFFFFF;
+        break;
+    case SYS_VIDEO_CLEAR:
+        if (!graphics_mode) {
+            frame->eax = 0xFFFFFFFF;
+        } else {
+            video_clear((u8)frame->ebx);
+            frame->eax = 0;
+        }
+        break;
     default:
         frame->eax = 0xFFFFFFFF;
         break;
@@ -297,6 +317,9 @@ static int run_app(const char *path, const char *arguments, u32 load_address)
     previous_memory_owner = current_memory_owner;
     current_memory_owner = app_memory_owner;
     entry_point();
+    if (graphics_mode) {
+        video_set_mode(0x03);
+    }
     memory_release_owner(app_memory_owner);
     current_memory_owner = previous_memory_owner;
     return 1;
@@ -312,6 +335,151 @@ static inline u8 inb(u16 port)
     u8 value;
     __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
     return value;
+}
+
+static void vga_set_font_memory_access(void)
+{
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x04);
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x07);
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x02);
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x00);
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x04);
+}
+
+static void vga_save_text_font(void)
+{
+    u32 index;
+
+    vga_set_font_memory_access();
+    for (index = 0; index < VGA_FONT_SIZE; ++index) {
+        vga_text_font[index] = VGA_FRAMEBUFFER[index];
+    }
+}
+
+static void vga_restore_text_font(void)
+{
+    u32 index;
+
+    vga_set_font_memory_access();
+    for (index = 0; index < VGA_FONT_SIZE; ++index) {
+        VGA_FRAMEBUFFER[index] = vga_text_font[index];
+    }
+}
+
+static void vga_write_registers(u8 misc, const u8 *sequencer,
+    const u8 *crtc, const u8 *graphics, const u8 *attribute)
+{
+    u8 index;
+
+    outb(0x3C4, 0x00);
+    outb(0x3C5, 0x01);
+    outb(0x3C2, misc);
+
+    for (index = 1; index < 5; ++index) {
+        outb(0x3C4, index);
+        outb(0x3C5, sequencer[index]);
+    }
+
+    outb(0x3D4, 0x11);
+    outb(0x3D5, (u8)(inb(0x3D5) & 0x7F));
+    for (index = 0; index < 25; ++index) {
+        outb(0x3D4, index);
+        outb(0x3D5, crtc[index]);
+    }
+
+    for (index = 0; index < 9; ++index) {
+        outb(0x3CE, index);
+        outb(0x3CF, graphics[index]);
+    }
+
+    for (index = 0; index < 21; ++index) {
+        inb(0x3DA);
+        outb(0x3C0, index);
+        outb(0x3C0, attribute[index]);
+    }
+    inb(0x3DA);
+    outb(0x3C0, 0x20);
+
+    outb(0x3C4, 0x00);
+    outb(0x3C5, sequencer[0]);
+}
+
+static void video_set_mode_13h(void)
+{
+    static const u8 sequencer[5] = { 0x03, 0x01, 0x0F, 0x00, 0x0E };
+    static const u8 crtc[25] = {
+        0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0xBF, 0x1F,
+        0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x9C, 0x0E, 0x8F, 0x28, 0x40, 0x96, 0xB9, 0xA3, 0xFF
+    };
+    static const u8 graphics[9] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF
+    };
+    static const u8 attribute[21] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+        0x41, 0x00, 0x0F, 0x00, 0x00
+    };
+
+    vga_write_registers(0x63, sequencer, crtc, graphics, attribute);
+}
+
+static void video_set_mode_03h(void)
+{
+    static const u8 sequencer[5] = { 0x03, 0x00, 0x03, 0x00, 0x02 };
+    static const u8 crtc[25] = {
+        0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F,
+        0x00, 0x4F, 0x0D, 0x0E, 0x00, 0x00, 0x00, 0x50,
+        0x9C, 0x0E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF
+    };
+    static const u8 graphics[9] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF
+    };
+    static const u8 attribute[21] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+        0x08, 0x00, 0x0F, 0x00, 0x00
+    };
+
+    vga_write_registers(0x67, sequencer, crtc, graphics, attribute);
+}
+
+static int video_set_mode(u32 mode)
+{
+    if (mode == 0x13) {
+        if (!graphics_mode) {
+            vga_save_text_font();
+        }
+        video_set_mode_13h();
+        graphics_mode = 1;
+        video_clear(0);
+        return 1;
+    }
+    if (mode == 0x03) {
+        video_set_mode_03h();
+        if (graphics_mode) {
+            vga_restore_text_font();
+            video_set_mode_03h();
+        }
+        graphics_mode = 0;
+        terminal_clear();
+        return 1;
+    }
+    return 0;
+}
+
+static void video_clear(u8 color)
+{
+    u32 index;
+
+    for (index = 0; index < VGA_FRAMEBUFFER_SIZE; ++index) {
+        VGA_FRAMEBUFFER[index] = color;
+    }
 }
 
 static void terminal_update_cursor(void)

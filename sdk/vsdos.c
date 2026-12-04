@@ -94,3 +94,26 @@ vsdos_u32 vsdos_read_line(char *buffer, vsdos_u32 capacity)
         }
     }
 }
+
+volatile unsigned char *vsdos_video_framebuffer(void)
+{
+    return (volatile unsigned char *)0x000A0000;
+}
+
+vsdos_u32 vsdos_video_put_pixel(vsdos_u32 x, vsdos_u32 y,
+    unsigned char color)
+{
+    if (x >= VSDOS_VIDEO_WIDTH || y >= VSDOS_VIDEO_HEIGHT) {
+        return VSDOS_ERROR;
+    }
+    vsdos_video_framebuffer()[y * VSDOS_VIDEO_WIDTH + x] = color;
+    return 0;
+}
+
+vsdos_u32 vsdos_video_get_pixel(vsdos_u32 x, vsdos_u32 y)
+{
+    if (x >= VSDOS_VIDEO_WIDTH || y >= VSDOS_VIDEO_HEIGHT) {
+        return VSDOS_ERROR;
+    }
+    return vsdos_video_framebuffer()[y * VSDOS_VIDEO_WIDTH + x];
+}

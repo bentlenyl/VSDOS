@@ -1,57 +1,95 @@
 #include "vsdos.h"
 
-static void print_arguments(int argc, char **argv)
+static const unsigned char font[8][7] = {
+    { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
+    { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F },
+    { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F },
+    { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },
+    { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A },
+    { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 },
+    { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+};
+
+static int glyph_index(char character)
 {
-    int index;
-    vsdos_print("Arguments: ", 11);
-    vsdos_print_unsigned((vsdos_u32)argc);
-    vsdos_print("\r\n", 2);
-    for (index = 0; index < argc; ++index) {
-        vsdos_print("  ", 2);
-        vsdos_print(argv[index], vsdos_strlen(argv[index]));
-        vsdos_print("\r\n", 2);
+    switch (character) {
+    case 'H': return 0;
+    case 'E': return 1;
+    case 'L': return 2;
+    case 'O': return 3;
+    case 'W': return 4;
+    case 'R': return 5;
+    case 'D': return 6;
+    case ' ': return 7;
+    default: return -1;
     }
 }
 
-int main(int argc, char **argv)
+static int draw_text(const char *text, vsdos_u32 x, vsdos_u32 y,
+    unsigned char color, vsdos_u32 scale)
 {
-    char name[64];
-    char path[80];
-    static const char prompt[] = "Enter filename: ";
-    static const char content[] = "Created by the VSDOS SDK\r\n";
-    char drive;
+    vsdos_u32 character_index;
 
-    vsdos_clear();
-    {
-        static const char title[] = "VSDOS SDK Utility\r\n\r\n";
-        vsdos_print(title, sizeof(title) - 1);
-    }
-    print_arguments(argc, argv);
+    for (character_index = 0; text[character_index] != '\0';
+         ++character_index) {
+        int glyph = glyph_index(text[character_index]);
+        vsdos_u32 row;
 
-    vsdos_print(prompt, sizeof(prompt) - 1);
-    if (vsdos_read_line(name, sizeof(name)) == 0) {
-        vsdos_print("Canceled.\r\n", 11);
-        return 0;
-    }
-
-    drive = vsdos_drive_letter();
-    path[0] = '\\';
-    path[1] = '\0';
-    {
-        vsdos_u32 name_length = vsdos_strlen(name);
-        vsdos_u32 index;
-        for (index = 0; index < name_length && index < 78; ++index) {
-            path[index + 1] = name[index];
+        if (glyph < 0) {
+            return 0;
         }
-        path[name_length + 1] = '\0';
+        for (row = 0; row < 7; ++row) {
+            vsdos_u32 column;
+            for (column = 0; column < 5; ++column) {
+                vsdos_u32 scale_y;
+                if ((font[glyph][row] & (1u << (4 - column))) == 0) {
+                    continue;
+                }
+                for (scale_y = 0; scale_y < scale; ++scale_y) {
+                    vsdos_u32 scale_x;
+                    for (scale_x = 0; scale_x < scale; ++scale_x) {
+                        vsdos_u32 pixel_x =
+                            x + character_index * 6 * scale +
+                            column * scale + scale_x;
+                        vsdos_u32 pixel_y = y + row * scale + scale_y;
+                        if (vsdos_video_put_pixel(pixel_x, pixel_y, color) != 0) {
+                            return 0;
+                        }
+                    }
+                }
+            }
+        }
     }
-    if (vsdos_write_file(path, content, vsdos_strlen(content)) == 0) {
-        vsdos_print("Created ", 8);
-        vsdos_print(&drive, 1);
-        vsdos_print(path, vsdos_strlen(path));
-        vsdos_print("\r\n", 2);
-        return 0;
+    return 1;
+}
+
+int main(void)
+{
+    static const char mode_error[] =
+        "Unable to enter 320x200 graphics mode.\r\n";
+    static const char draw_error[] = "Unable to draw Hello World.\r\n";
+    static const char exit_message[] = "Hello World demo finished.\r\n";
+
+    if (vsdos_video_set_mode(VSDOS_VIDEO_MODE_320X200_256) != 0) {
+        vsdos_print(mode_error, sizeof(mode_error) - 1);
+        return 1;
     }
-    vsdos_print("File creation failed.\r\n", 23);
+    if (vsdos_video_clear(1) != 0 ||
+        !draw_text("HELLO WORLD", 65, 92, 0, 3) ||
+        !draw_text("HELLO WORLD", 62, 89, 14, 3)) {
+        vsdos_video_set_mode(VSDOS_VIDEO_MODE_TEXT);
+        vsdos_print(draw_error, sizeof(draw_error) - 1);
+        return 1;
+    }
+
+    while (vsdos_read_key() == 0) {
+    }
+
+    if (vsdos_video_set_mode(VSDOS_VIDEO_MODE_TEXT) != 0) {
+        vsdos_print(mode_error, sizeof(mode_error) - 1);
+        return 1;
+    }
+    vsdos_print(exit_message, sizeof(exit_message) - 1);
     return 0;
 }
