@@ -83,7 +83,11 @@ int main(void)
         return 1;
     }
 
-    while (vsdos_read_key() == 0) {
+    for (;;) {
+        vsdos_u32 scan_code = vsdos_read_key();
+        if (scan_code != 0 && (scan_code & 0x80) == 0) {
+            break;
+        }
     }
 
     if (vsdos_video_set_mode(VSDOS_VIDEO_MODE_TEXT) != 0) {
