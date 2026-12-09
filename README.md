@@ -4,7 +4,7 @@
 # BUILD TOOLS NEEDED
 [NASM](https://www.nasm.us/pub/nasm/releasebuilds/3.02 "NASM"), [LLVM Clang](https://github.com/llvm/llvm-project/releases/tag/llvmorg-18.1.8 "LLVM Clang"), [QEMU](https://sourceforge.net/app/qemu/ "QEMU").
 
-# HOW TO BUILD
+# HOW TO BUILD (WINDOWS ONLY)
 1: Download the project and extract it into a folder.
 2: Install the build tools needed.
 3: Run build.bat.
