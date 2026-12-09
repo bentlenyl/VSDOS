@@ -29,6 +29,12 @@ global vsdos_exit_code
 global vsdos_alloc
 global vsdos_free
 global vsdos_exit
+global vsdos_process_spawn
+global vsdos_process_yield
+global vsdos_process_pid
+global vsdos_process_count
+global vsdos_process_kill
+global vsdos_process_wait
 extern main
 
 section .bss
@@ -304,6 +310,46 @@ vsdos_free:
 vsdos_exit:
     push ebx
     mov eax, 6
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_process_spawn:
+    push ebx
+    mov eax, 25
+    mov ebx, [esp + 8]
+    mov ecx, [esp + 12]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_process_yield:
+    mov eax, 26
+    int 0x80
+    ret
+
+vsdos_process_pid:
+    mov eax, 27
+    int 0x80
+    ret
+
+vsdos_process_count:
+    mov eax, 28
+    int 0x80
+    ret
+
+vsdos_process_kill:
+    push ebx
+    mov eax, 29
+    mov ebx, [esp + 8]
+    int 0x80
+    pop ebx
+    ret
+
+vsdos_process_wait:
+    push ebx
+    mov eax, 30
     mov ebx, [esp + 8]
     int 0x80
     pop ebx

@@ -172,6 +172,7 @@ void interrupt_dispatch(interrupt_frame *frame)
 
     if (vector == 32) {
         ++clock_ticks;
+        process_schedule(frame);
     } else if (vector == 33) {
         u8 next_head = (u8)((keyboard_head + 1) & KEYBOARD_QUEUE_MASK);
 

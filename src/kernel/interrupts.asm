@@ -135,3 +135,23 @@ idt_load:
     mov eax, [esp + 4]
     lidt [eax]
     ret
+
+global process_enter
+process_enter:
+    mov eax, [esp + 4]
+    mov esp, [esp + 8]
+    push dword process_idle
+    push dword 0x202
+    push dword 0x08
+    push eax
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    iretd
+
+process_idle:
+    cli
+    hlt
+    jmp process_idle

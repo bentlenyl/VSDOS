@@ -49,6 +49,12 @@ vsdos_u32 vsdos_exit_code(void);
 void *vsdos_alloc(vsdos_u32 bytes);
 vsdos_u32 vsdos_free(void *block);
 void vsdos_exit(vsdos_u32 status);
+vsdos_u32 vsdos_process_spawn(const char *path, const char *arguments);
+void vsdos_process_yield(void);
+vsdos_u32 vsdos_process_pid(void);
+vsdos_u32 vsdos_process_count(void);
+vsdos_u32 vsdos_process_kill(vsdos_u32 pid);
+vsdos_u32 vsdos_process_wait(vsdos_u32 pid);
 
 vsdos_u32 vsdos_strlen(const char *text);
 void vsdos_print_unsigned(vsdos_u32 value);

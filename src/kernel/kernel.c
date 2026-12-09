@@ -39,6 +39,14 @@
 #define SYS_MEMORY_FREE 22
 #define SYS_VIDEO_SET_MODE 23
 #define SYS_VIDEO_CLEAR 24
+#define SYS_PROCESS_SPAWN 25
+#define SYS_PROCESS_YIELD 26
+#define SYS_PROCESS_PID 27
+#define SYS_PROCESS_COUNT 28
+#define SYS_PROCESS_KILL 29
+#define SYS_PROCESS_WAIT 30
+#define PROCESS_MAX 8
+#define PROCESS_STACK_SIZE 2048
 
 static u8 terminal_row;
 static u8 terminal_column;
@@ -56,12 +64,43 @@ static u32 app_arguments_length;
 static u16 current_memory_owner;
 static int run_app(const char *path, const char *arguments, u32 load_address);
 
+enum {
+    PROCESS_EMPTY = 0,
+    PROCESS_READY = 1,
+    PROCESS_BLOCKED = 2,
+    PROCESS_RUNNING = 3,
+    PROCESS_EXITED = 4
+};
+
+typedef struct {
+    u8 state;
+    u16 pid;
+    u16 memory_owner;
+    u16 parent_pid;
+    u32 entry;
+    u32 initial_stack;
+    interrupt_frame context;
+    u8 context_valid;
+    u32 exit_code;
+} process_task;
+
+static process_task process_table[PROCESS_MAX];
+static u32 process_next_pid = 1;
+static u32 process_current = 0;
+static interrupt_frame *process_dispatch_frame;
+static u32 process_stacks[PROCESS_MAX][PROCESS_STACK_SIZE / sizeof(u32)];
+static u32 app_copy_offset;
+static u32 app_load_address;
+
+extern void process_enter(u32 entry, u32 stack);
+
 static void terminal_write_bytes(const char *text, u32 length);
 static void terminal_write(const char *text);
 static void terminal_write_char(char character);
 static void terminal_clear(void);
 static int video_set_mode(u32 mode);
 static void video_clear(u8 color);
+static void app_file_sink(const char *data, u32 length);
 
 static void terminal_write_unsigned(u32 value)
 {
@@ -102,11 +141,200 @@ static void syscall_file_sink(const char *data, u32 length)
     syscall_file_length += length;
 }
 
+static u32 process_find_slot(void)
+{
+    u32 index;
+
+    for (index = 0; index < PROCESS_MAX; ++index) {
+        if (process_table[index].state == PROCESS_EMPTY ||
+            process_table[index].state == PROCESS_EXITED) {
+            return index;
+        }
+    }
+    return PROCESS_MAX;
+}
+
+static u32 process_find_by_pid(u32 pid)
+{
+    u32 index;
+
+    for (index = 0; index < PROCESS_MAX; ++index) {
+        if (process_table[index].state != PROCESS_EMPTY &&
+            process_table[index].pid == pid) {
+            return index;
+        }
+    }
+    return PROCESS_MAX;
+}
+
+static u32 process_current_pid(void)
+{
+    if (process_current >= PROCESS_MAX) {
+        return 0;
+    }
+    return process_table[process_current].pid;
+}
+
+static u32 process_make_initial_context(process_task *process)
+{
+    interrupt_frame *context = &process->context;
+
+    context->edi = 0;
+    context->esi = 0;
+    context->ebp = 0;
+    context->saved_esp = process->initial_stack;
+    context->ebx = 0;
+    context->edx = 0;
+    context->ecx = 0;
+    context->eax = 0;
+    context->gs = 0x10;
+    context->fs = 0x10;
+    context->es = 0x10;
+    context->ds = 0x10;
+    context->interrupt_number = 0;
+    context->error_code = 0;
+    context->eip = process->entry;
+    context->cs = 0x08;
+    context->eflags = 0x202;
+    process->context_valid = 1;
+    return 1;
+}
+
+static u32 process_spawn(const char *path, const char *arguments,
+    u32 load_address, u32 wait_for_exit)
+{
+    fs_entry entry;
+    u32 slot;
+    u32 owner;
+    u32 parent = process_current_pid();
+    u32 path_length = 0;
+    u32 arguments_length = 0;
+    u32 pid;
+
+    if (!filesystem_find(path, &entry) || (entry.attributes & 0x10) != 0 ||
+        entry.size == 0 || entry.size > APP_MAX_SIZE) {
+        return 0;
+    }
+    slot = process_find_slot();
+    if (slot >= PROCESS_MAX) {
+        return 0;
+    }
+    owner = memory_create_owner();
+    if (owner == 0) {
+        return 0;
+    }
+    app_copy_offset = 0;
+    app_load_address = load_address;
+    if (!filesystem_read_file(&entry, app_file_sink)) {
+        memory_release_owner(owner);
+        return 0;
+    }
+    if (app_copy_offset != entry.size) {
+        memory_release_owner(owner);
+        return 0;
+    }
+
+    app_arguments_length = 0;
+    while (path[path_length] != '\0' &&
+           path_length < sizeof(app_arguments) - 2) {
+        app_arguments[path_length] = path[path_length];
+        ++path_length;
+    }
+    app_arguments[path_length++] = '\0';
+    if (arguments != 0) {
+        while (arguments[arguments_length] != '\0' &&
+               path_length + arguments_length < sizeof(app_arguments) - 1) {
+            app_arguments[path_length + arguments_length] =
+                arguments[arguments_length];
+            ++arguments_length;
+        }
+    }
+    app_arguments[path_length + arguments_length] = '\0';
+    app_arguments_length = path_length + arguments_length;
+
+    pid = process_next_pid++;
+    if (process_next_pid == 0) {
+        process_next_pid = 1;
+    }
+    process_table[slot].state = PROCESS_READY;
+    process_table[slot].pid = (u16)pid;
+    process_table[slot].memory_owner = (u16)owner;
+    process_table[slot].parent_pid = (u16)parent;
+    process_table[slot].entry = load_address;
+    process_table[slot].initial_stack =
+        (u32)&process_stacks[slot][PROCESS_STACK_SIZE / sizeof(u32)];
+    process_table[slot].context_valid = 0;
+    process_table[slot].exit_code = 0;
+    process_make_initial_context(&process_table[slot]);
+
+    if (wait_for_exit && process_dispatch_frame != 0 &&
+        process_current < PROCESS_MAX) {
+        process_table[process_current].context =
+            *process_dispatch_frame;
+        process_table[process_current].context_valid = 1;
+        process_table[process_current].context.eax = 0;
+        process_table[process_current].state = PROCESS_BLOCKED;
+        process_table[slot].state = PROCESS_RUNNING;
+        process_current = slot;
+        current_memory_owner = (u16)owner;
+    }
+    return pid;
+}
+
+static u32 process_count(void)
+{
+    u32 count = 0;
+    u32 index;
+
+    for (index = 0; index < PROCESS_MAX; ++index) {
+        if (process_table[index].state != PROCESS_EMPTY &&
+            process_table[index].state != PROCESS_EXITED) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+void process_schedule(interrupt_frame *frame)
+{
+    u32 start;
+    u32 index;
+
+    if (process_current >= PROCESS_MAX) {
+        return;
+    }
+    process_table[process_current].context = *frame;
+    process_table[process_current].context_valid = 1;
+    if (process_table[process_current].state == PROCESS_RUNNING) {
+        process_table[process_current].state = PROCESS_READY;
+    }
+
+    start = (process_current + 1) % PROCESS_MAX;
+    for (index = 0; index < PROCESS_MAX; ++index) {
+        u32 candidate = (start + index) % PROCESS_MAX;
+        process_task *task = &process_table[candidate];
+
+        if (task->state == PROCESS_READY) {
+            task->state = PROCESS_RUNNING;
+            process_current = candidate;
+            current_memory_owner = task->memory_owner;
+            if (task->context_valid) {
+                *frame = task->context;
+            } else {
+                process_make_initial_context(task);
+                *frame = task->context;
+            }
+            return;
+        }
+    }
+}
+
 void syscall_dispatch(interrupt_frame *frame)
 {
     const char *path;
     fs_entry entry;
 
+    process_dispatch_frame = frame;
     switch (frame->eax) {
     case SYS_WRITE:
         if (frame->ebx != 0 && frame->ecx != 0) {
@@ -209,6 +437,26 @@ void syscall_dispatch(interrupt_frame *frame)
     case SYS_EXIT:
         app_exit_code = frame->ebx;
         frame->eax = 0;
+        if (process_current < PROCESS_MAX &&
+            process_table[process_current].pid != 0 &&
+            process_table[process_current].memory_owner != 0) {
+            process_task *finished = &process_table[process_current];
+            u32 parent = process_find_by_pid(finished->parent_pid);
+            finished->exit_code = frame->ebx;
+            finished->state = PROCESS_EXITED;
+            if (finished->memory_owner != 0) {
+                memory_release_owner(finished->memory_owner);
+            }
+            if (parent < PROCESS_MAX) {
+                process_task *parent_task = &process_table[parent];
+                if (parent_task->context_valid) {
+                    *frame = parent_task->context;
+                    parent_task->state = PROCESS_READY;
+                    process_current = parent;
+                    current_memory_owner = parent_task->memory_owner;
+                }
+            }
+        }
         break;
     case SYS_GET_APP_ARGUMENTS: {
         char *destination = (char *)frame->ebx;
@@ -238,6 +486,55 @@ void syscall_dispatch(interrupt_frame *frame)
         frame->eax = memory_free((void *)frame->ebx, current_memory_owner)
             ? 0 : 0xFFFFFFFF;
         break;
+    case SYS_PROCESS_SPAWN:
+        frame->eax = process_spawn((const char *)frame->ebx,
+            (const char *)frame->ecx, APP_LOAD_ADDRESS, 0);
+        break;
+    case SYS_PROCESS_YIELD:
+        process_schedule(frame);
+        frame->eax = 0;
+        break;
+    case SYS_PROCESS_PID:
+        frame->eax = process_current_pid();
+        break;
+    case SYS_PROCESS_COUNT:
+        frame->eax = process_count();
+        break;
+    case SYS_PROCESS_KILL: {
+        u32 killed = process_find_by_pid(frame->ebx);
+        if (killed >= PROCESS_MAX) {
+            frame->eax = 0xFFFFFFFF;
+        } else {
+            process_task *task = &process_table[killed];
+            if (task->memory_owner != 0) {
+                memory_release_owner(task->memory_owner);
+            }
+            task->exit_code = frame->ecx;
+            task->state = PROCESS_EXITED;
+            if (killed == process_current) {
+                u32 parent = process_find_by_pid(task->parent_pid);
+                if (parent < PROCESS_MAX &&
+                    process_table[parent].context_valid) {
+                    *frame = process_table[parent].context;
+                    process_table[parent].state = PROCESS_READY;
+                    process_current = parent;
+                    current_memory_owner =
+                        process_table[parent].memory_owner;
+                }
+            }
+            frame->eax = 0;
+        }
+        break;
+    }
+    case SYS_PROCESS_WAIT: {
+        u32 waited = process_find_by_pid(frame->ebx);
+        if (waited >= PROCESS_MAX) {
+            frame->eax = 0xFFFFFFFF;
+        } else {
+            frame->eax = process_table[waited].exit_code;
+        }
+        break;
+    }
     case SYS_VIDEO_SET_MODE:
         frame->eax = video_set_mode(frame->ebx) ? 0 : 0xFFFFFFFF;
         break;
@@ -254,9 +551,6 @@ void syscall_dispatch(interrupt_frame *frame)
         break;
     }
 }
-
-static u32 app_copy_offset;
-static u32 app_load_address;
 
 static void app_file_sink(const char *data, u32 length)
 {
@@ -275,9 +569,10 @@ static void app_file_sink(const char *data, u32 length)
 static int run_app(const char *path, const char *arguments, u32 load_address)
 {
     fs_entry entry;
-    void (*entry_point)(void);
+    u32 slot;
+    u32 pid;
     u16 previous_memory_owner;
-    u16 app_memory_owner;
+    void (*entry_point)(void);
     u32 path_length = 0;
     u32 arguments_length = 0;
 
@@ -309,19 +604,42 @@ static int run_app(const char *path, const char *arguments, u32 load_address)
     if (app_copy_offset != entry.size) {
         return 0;
     }
-    entry_point = (void (*)(void))load_address;
-    app_memory_owner = memory_create_owner();
-    if (app_memory_owner == 0) {
+    if (load_address == SHELL_LOAD_ADDRESS) {
+        slot = process_find_slot();
+        if (slot >= PROCESS_MAX) {
+            return 0;
+        }
+        process_table[slot].state = PROCESS_RUNNING;
+        process_table[slot].pid = process_next_pid++;
+        if (process_next_pid == 0) {
+            process_next_pid = 1;
+        }
+        process_table[slot].memory_owner = 0;
+        process_table[slot].parent_pid = 0;
+        process_table[slot].entry = load_address;
+        process_table[slot].initial_stack =
+            (u32)&process_stacks[slot][PROCESS_STACK_SIZE / sizeof(u32)];
+        process_table[slot].context_valid = 0;
+        process_table[slot].exit_code = 0;
+        process_make_initial_context(&process_table[slot]);
+        process_current = slot;
+        previous_memory_owner = current_memory_owner;
+        current_memory_owner = 0;
+        entry_point = (void (*)(void))load_address;
+        entry_point();
+        current_memory_owner = previous_memory_owner;
+        return 1;
+    }
+
+    pid = process_spawn(path, arguments, load_address, 1);
+    if (pid == 0) {
         return 0;
     }
-    previous_memory_owner = current_memory_owner;
-    current_memory_owner = app_memory_owner;
-    entry_point();
-    if (graphics_mode) {
-        video_set_mode(0x03);
+    slot = process_find_by_pid(pid);
+    if (slot >= PROCESS_MAX) {
+        return 0;
     }
-    memory_release_owner(app_memory_owner);
-    current_memory_owner = previous_memory_owner;
+    process_enter(load_address, process_table[slot].initial_stack);
     return 1;
 }
 

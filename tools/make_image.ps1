@@ -11,7 +11,9 @@ param(
 
     [string]$AtaDriverPath,
 
-    [string]$FloppyDriverPath
+    [string]$FloppyDriverPath,
+
+    [string]$AppPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -185,6 +187,9 @@ if ($ShellPath -and [IO.File]::Exists($ShellPath)) {
 }
 if ($AutoexecPath -and [IO.File]::Exists($AutoexecPath)) {
     Add-File 'AUTOEXEC.BAT' ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $AutoexecPath)))
+}
+if ($AppPath -and [IO.File]::Exists($AppPath)) {
+    Add-File 'MAIN.APP' ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $AppPath)))
 }
 $vsdosCluster = Add-Directory 'VSDOS'
 Add-DirectoryFile $vsdosCluster 'KERNEL.BIN' $kernel
